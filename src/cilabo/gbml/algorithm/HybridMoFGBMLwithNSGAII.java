@@ -28,6 +28,7 @@ import org.uma.jmetal.operator.crossover.CrossoverOperator;
 import org.uma.jmetal.operator.mutation.MutationOperator;
 import org.uma.jmetal.operator.selection.SelectionOperator;
 import org.uma.jmetal.problem.Problem;
+import org.uma.jmetal.util.ConstraintHandling;
 import org.uma.jmetal.util.JMetalLogger;
 import org.uma.jmetal.util.SolutionListUtils;
 import org.uma.jmetal.util.comparator.MultiComparator;
@@ -317,7 +318,9 @@ public class HybridMoFGBMLwithNSGAII <S extends PittsburghSolution<?>>
 
 	@Override
 	public List<S> getResult(){
-		return SolutionListUtils.getNonDominatedSolutions(getPopulation());
+		List<S> front = SolutionListUtils.getNonDominatedSolutions(getPopulation());
+		front.removeIf(s -> !ConstraintHandling.isFeasible(s));
+		return front;
 	}
 
 	/*アーカイブから非劣解を抽出（現時点では不要なのでコメントアウト）*/

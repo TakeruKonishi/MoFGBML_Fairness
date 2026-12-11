@@ -6,7 +6,7 @@ AIの倫理的・社会的リスクに対処するため，透明性と公平性
 
 **依存関係について**  
 
-jMetal等のライブラリを使用しているため，ソースコードだけでは，依存関係でエラーが起こるかもしれません．Mavenというビルドツールを使っているので，依存関係のエラーを解決する手間が省けていると思います．
+jMetal等のライブラリを使用しているため，ソースコードだけでは，依存関係でエラーが起こる可能性があります．ビルドツールにMavenを使うことで，依存関係のエラーを解決しています．
 
 
 **簡単な使い方** 
@@ -16,7 +16,9 @@ jMetal等のライブラリを使用しているため，ソースコードだ�
 
 **実行可能JARファイルの生成**
 
-まず，pom.xmlのJARファイル名，main関数を指定してください．次に，`pom.xmlを右クリック → 実行 → 6 Maven build`を実行し，ゴールにpackageを指定して実行してください．その後，targetディレクトリ内に実行可能JARファイルとその他必要な依存関係ライブラリが生成されるので，適宜実験を行ってください．
+`pom.xml` のあるフォルダで `mvn clean package` を実行してください（Maven と JDK が必要です）．Eclipse では `pom.xmlを右クリック → 実行 → Maven build` のゴールに `clean package` を指定します．エントリーポイントは `cilabo.labo.developing.fairness.Fairness_Main` に設定済みです．
+
+生成物は `target/MoFGBML-23.0.0-SNAPSHOT-Fairness.jar` と `target/dependency/` です．実行時には JAR と同じフォルダに `dependency/` を置いてください．
 
 
 **その他**  
@@ -26,24 +28,26 @@ jMetal等のライブラリを使用しているため，ソースコードだ�
 # MoFGBML_Fairness
 **About this repository**
 
-To address the ethical and social risks of AI, there is a growing interest in transparency and fairness, and various approaches that consider fairness in highly transparent AI have attracted significant attention. In particular, inherently interpretable models can be powerful tools in scenarios where transparency and fairness are important, as they enable fairness to be addressed on the basis of an understanding of their internal mechanisms. Fuzzy systems are representative inherently interpretable models that can make flexible decisions considering real-world uncertainties. Multi-objective Fuzzy Genetics-Based Machine Learning (MoFGBML) generates a number of fuzzy classifiers considering trade-offs among multiple objectives by using an evolutionary multi-objective optimization algorithm. Using this repository, you can perform MoFGBML that simultaneously optimizes accuracy and fairness. 
+To address the ethical and social risks of AI, there is growing interest in transparency and fairness, and various approaches to incorporating fairness into highly transparent AI have attracted significant attention. In particular, inherently interpretable models are useful in scenarios where transparency and fairness are important because they enable fairness to be addressed based on an understanding of their internal mechanisms. Fuzzy systems are representative inherently interpretable models that enable flexible decision-making while accounting for real-world uncertainties. Multi-objective Fuzzy Genetics-based Machine Learning (MoFGBML) uses an evolutionary multi-objective optimization algorithm to generate multiple fuzzy classifiers that account for trade-offs among multiple objectives. This repository enables users to run MoFGBML that simultaneously optimizes accuracy and fairness.
 
 
 **About dependencies**
 
-Since we are using libraries such as jMetal, dependency errors may occur in the source code alone. We use a build tool called Maven, which saves us the trouble of resolving dependency errors.
+Since this repository uses libraries such as jMetal, dependency errors may occur when using the source code alone. Maven is used as a build tool to manage dependencies and resolve these errors.
 
 
-**Simple usage**  
+**Basic usage**
 
-Open this repository as a Maven project using an IDE such as Eclipse. Since the dependencies are defined in pom.xml, you can resolve the dependency errors by `right-clicking pom.xml → Run → 3 Maven install` if you are using Eclipse.
-
-
-**Generation of executable JAR file**  
-
-First, specify the JAR file name and main function in pom.xml'. Next, `right-click pom.xml → Run → 6 Maven build` and specify package as the goal. This will generate an executable JAR file and other necessary dependency libraries in the target directory. Please conduct your experiments.
+This repository is organized as a Maven project. Please open it using an IDE such as Eclipse. Since the dependencies are defined in `pom.xml`, Eclipse users can resolve dependency errors by selecting `Right-click pom.xml → Run As → 3 Maven install`.
 
 
-**Other**  
+**Generating an executable JAR file**
 
-Please add datasets and change consts as necessary.
+Run `mvn clean package` in the directory containing `pom.xml` (Maven and a JDK are required). In Eclipse, right-click `pom.xml`, select Run As → Maven build, and specify `clean package` as the build goals. The entry point is already configured as `cilabo.labo.developing.fairness.Fairness_Main`.
+
+The generated outputs are `target/MoFGBML-23.0.0-SNAPSHOT-Fairness.jar` and `target/dependency/`. When running the JAR file, ensure that the `dependency/` directory is located in the same directory as the JAR file.
+
+
+**Other**
+
+Please add datasets and modify `consts` as needed.

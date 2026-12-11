@@ -17,6 +17,14 @@ public final class PositivePredictiveValuesDifference <S extends PittsburghSolut
 
 	public PositivePredictiveValuesDifference() {}
 
+	/** PPV を目的に含む問題では、両群で定義できることを第0制約とする。 */
+	public void evaluateObjective(S solution, DataSet<?> train, int objectiveIndex) {
+		double difference = function(solution, train);
+		boolean defined = Double.isFinite(difference);
+		solution.setConstraint(0, defined ? 0.0 : -1.0);
+		solution.setObjective(objectiveIndex, defined ? difference : 1.0);
+	}
+
 	/**
 	 * @param solution
 	 * @param dataset

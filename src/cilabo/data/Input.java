@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -127,36 +128,42 @@ public class Input {
 	 * @return 入力済みDataSet
 	 */
 	public static DataSet<FairnessPattern> inputDataSet_Fairness(String fileName) {
+		return inputDataSet_Fairness(fileName, -1, false);
+	}
+
+	public static DataSet<FairnessPattern> inputDataSet_Fairness(
+			String fileName, int sensitiveIndex, boolean binaryGroupInput) {
 		List<double[]> lines = inputDataAsList(fileName);
+		if (lines.isEmpty() || lines.get(0).length != 3) {
+			throw new IllegalArgumentException(fileName + " requires a header with row, feature and class counts");
+		}
+		double[] header = lines.get(0);
+		int dimensions = (int) header[1];
+		if (header[0] <= 0 || header[0] != lines.size() - 1 || dimensions <= 0 || header[1] != dimensions
+				|| header[2] != 2) {
+			throw new IllegalArgumentException(fileName + " requires valid row/feature counts and two classes");
+		}
+		if (sensitiveIndex < -1 || sensitiveIndex >= dimensions || (binaryGroupInput && sensitiveIndex < 0)) {
+			throw new IllegalArgumentException(fileName + " invalid sensitive input column " + sensitiveIndex);
+		}
 
-		// The first row is parameters of dataset
-		DataSet<FairnessPattern> data = new DataSet<FairnessPattern>(
-				(int)lines.get(0)[0],
-				(int)lines.get(0)[1],
-				(int)lines.get(0)[2]);
-		lines.remove(0);
-
-		// Later second row are patterns
-		for(int n = 0; n < data.getDataSize(); n++) {
-			double[] line = lines.get(n);
-
-			int id = n;
-			double[] vector = new double[data.getNdim()];
-			int a;	//sensitive attribute
-			Integer C;
-
-			for(int i = 0; i < vector.length; i++) {
-				vector[i] = line[i];
+		DataSet<FairnessPattern> data = new DataSet<>((int) header[0], dimensions, (int) header[2]);
+		for (int row = 1; row < lines.size(); row++) {
+			double[] line = lines.get(row);
+			if (line.length != dimensions + 2 || (line[dimensions] != 0 && line[dimensions] != 1)
+					|| (line[dimensions + 1] != 0 && line[dimensions + 1] != 1)) {
+				throw new IllegalArgumentException(fileName + " invalid features, group or class on line " + (row + 1));
 			}
-			a = (int)line[data.getNdim()];
-			C = (int)line[data.getNdim()+1];
-
-			AttributeVector inputVector = new AttributeVector(vector);
-			ClassLabel_Basic classLabel = new ClassLabel_Basic(C);
-
-			FairnessPattern pattern = new FairnessPattern(id, inputVector, classLabel, a);
-
-			data.addPattern(pattern);
+			double[] vector = Arrays.copyOf(line, dimensions);
+			int group = (int) line[dimensions];
+			if (binaryGroupInput) {
+				vector[sensitiveIndex] = group == 0 ? -1.0 : -2.0;
+			} else if (sensitiveIndex >= 0 && vector[sensitiveIndex] != -1.0 && vector[sensitiveIndex] != -2.0) {
+				throw new IllegalArgumentException(fileName + " ID requires -1/-2 in column " + sensitiveIndex
+						+ "; use -1 to skip ID or binary-group to encode the group");
+			}
+			data.addPattern(new FairnessPattern(row - 1, new AttributeVector(vector),
+					new ClassLabel_Basic((int) line[dimensions + 1]), group));
 		}
 
 		return data;
@@ -226,27 +233,21 @@ public class Input {
 	 * @param testFile 評価用データセットのパス
 	 */
 	public static void loadTrainTestFiles_Fairness(String trainFile, String testFile) {
+		loadTrainTestFiles_Fairness(trainFile, testFile, -1, false);
+	}
 
-		/* Load Dataset ======================== */
-		if(Objects.isNull(DataSetManager.getInstance().getTrains())) {
-			throw new IllegalArgumentException("argument [trainFile] is null @" + "TrainTestDatasetManager.loadTrainTestFiles()");}
-		if(Objects.isNull(DataSetManager.getInstance().getTests())) {
-			throw new IllegalArgumentException("argument [testFile] is null @" + "TrainTestDatasetManager.loadTrainTestFiles()");}
-
-		DataSet<FairnessPattern> train = Input.inputDataSet_Fairness(trainFile);
+	public static void loadTrainTestFiles_Fairness(
+			String trainFile, String testFile, int sensitiveIndex, boolean binaryGroupInput) {
+		DataSet<FairnessPattern> train = inputDataSet_Fairness(trainFile, sensitiveIndex, binaryGroupInput);
+		DataSet<FairnessPattern> test = inputDataSet_Fairness(testFile, sensitiveIndex, binaryGroupInput);
+		if (train.getNdim() != test.getNdim()) {
+			throw new IllegalArgumentException("Train and test feature counts differ: " + trainFile + ", " + testFile);
+		}
 		DataSetManager.getInstance().addTrains(train);
+		DataSetManager.getInstance().addTests(test);
 		Consts.DATA_SIZE = train.getDataSize();
 		Consts.ATTRIBUTE_NUMBER = train.getNdim();
 		Consts.CLASS_LABEL_NUMBER = train.getCnum();
-
-		DataSet<FairnessPattern> test = Input.inputDataSet_Fairness(testFile);
-		DataSetManager.getInstance().addTests(test);
-
-		if(Objects.isNull(DataSetManager.getInstance().getTrains())) {
-			throw new IllegalArgumentException("failed to initialise trains@TrainTestDatasetManager.loadTrainTestFiles()");}
-		else if(Objects.isNull(DataSetManager.getInstance().getTests())) {
-			throw new IllegalArgumentException("failed to initialise tests@TrainTestDatasetManager.loadTrainTestFiles()");}
-		return;
 	}
 
 //	public static DataSet inputSubdata(DataSet origin, DataSet divided, String fileName) {

@@ -3,6 +3,7 @@ package cilabo.labo.developing.fairness;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
@@ -14,6 +15,8 @@ import org.uma.jmetal.component.termination.impl.TerminationByEvaluations;
 import org.uma.jmetal.operator.crossover.CrossoverOperator;
 import org.uma.jmetal.operator.mutation.MutationOperator;
 import org.uma.jmetal.problem.Problem;
+import org.uma.jmetal.solution.Solution;
+import org.uma.jmetal.util.ConstraintHandling;
 import org.uma.jmetal.util.JMetalException;
 import org.uma.jmetal.util.SolutionListUtils;
 import org.uma.jmetal.util.fileoutput.impl.DefaultFileOutputContext;
@@ -45,8 +48,10 @@ import cilabo.gbml.operator.crossover.HybridGBMLcrossover;
 import cilabo.gbml.operator.crossover.MichiganCrossover;
 import cilabo.gbml.operator.crossover.PittsburghCrossover;
 import cilabo.gbml.operator.mutation.PittsburghMutation;
+import cilabo.gbml.problem.pittsburghFGBML_Problem.AbstractPittsburghFGBML;
 import cilabo.gbml.problem.pittsburghFGBML_Problem.impl.PittsburghFGBML_Single;
 import cilabo.gbml.solution.michiganSolution.AbstractMichiganSolution;
+import cilabo.gbml.solution.michiganSolution.MichiganSolution;
 import cilabo.gbml.solution.michiganSolution.MichiganSolution.MichiganSolutionBuilder;
 import cilabo.gbml.solution.michiganSolution.impl.MichiganSolution_Basic;
 import cilabo.gbml.solution.pittsburghSolution.impl.PittsburghSolution_Basic;
@@ -63,6 +68,9 @@ import cilabo.utility.Random;
  *
  */
 public class Fairness_Main {
+	private static final String RESULTS_HEADER =
+			"pop,1-Gmean_Dtra,1-Gmean_Dtst,FPR_Dtra,FPR_Dtst,PPV_Dtra,PPV_Dtst,ruleNum,RL,Cover,RW,DP_Dtra,DP_Dtst,ID_Dtra,ID_Dtst";
+
 	public static void main(String[] args) throws JMetalException, FileNotFoundException {
 		String sep = File.separator;
 
@@ -111,7 +119,8 @@ public class Fairness_Main {
 		JMetalRandom.getInstance().setSeed(CommandLineArgs.seed);
 
 		/* Load Dataset ======================== */
-		Input.loadTrainTestFiles_Fairness(CommandLineArgs.trainFile, CommandLineArgs.testFile);
+		Input.loadTrainTestFiles_Fairness(CommandLineArgs.trainFile, CommandLineArgs.testFile,
+				CommandLineArgs.sensitiveIndex, CommandLineArgs.binaryGroupInput);
 		DataSet<FairnessPattern> train = (DataSet<FairnessPattern>) DataSetManager.getInstance().getTrains().get(0);
 		DataSet<FairnessPattern> test = (DataSet<FairnessPattern>) DataSetManager.getInstance().getTests().get(0);
 
@@ -127,10 +136,77 @@ public class Fairness_Main {
 		System.exit(0);
 	}
 
-	/**
-	 *
-	 */
+	/** Construct the problem with the objective order and PPV constraint for each MOP. */
+	static <S extends MichiganSolution<?>> AbstractPittsburghFGBML<PittsburghSolution_Basic<S>, S> createProblem(
+			int mop, int numberOfVariables, DataSet<FairnessPattern> train,
+			MichiganSolutionBuilder<S> builder, Classifier<S> classifier) {
+		switch (mop) {
+		case 0: // 1-Gmean
+			return new PittsburghFGBML_Single<>(numberOfVariables, 1, 0, train, builder, classifier);
+		case 1: // 1-Gmean, rule count
+			return new MOP1_fairness<>(numberOfVariables, 2, 0, train, builder, classifier);
+		case 2: // 1-Gmean, DPdiff
+			return new MOP2_fairness<>(numberOfVariables, 2, 0, train, builder, classifier);
+		case 3: // 1-Gmean, FPRdiff
+			return new MOP3_fairness<>(numberOfVariables, 2, 0, train, builder, classifier);
+		case 4: // 1-Gmean, PPVdiff
+			return new MOP4_fairness<>(numberOfVariables, 2, 1, train, builder, classifier);
+		case 5: // 1-Gmean, rule count, DPdiff
+			return new MOP5_fairness<>(numberOfVariables, 3, 0, train, builder, classifier);
+		case 6: // 1-Gmean, rule count, FPRdiff
+			return new MOP6_fairness<>(numberOfVariables, 3, 0, train, builder, classifier);
+		case 7: // 1-Gmean, rule count, PPVdiff
+			return new MOP7_fairness<>(numberOfVariables, 3, 1, train, builder, classifier);
+		case 100: // 1-Gmean, ID
+			return new MOP_ID<>(numberOfVariables, 2, 0, train, builder, classifier);
+		default:
+			throw new IllegalArgumentException("Unknown MOP " + mop + "; supported: 0-7, 100");
+		}
+	}
+
+	static void validateTraining(DataSet<FairnessPattern> train, int mop) {
+		int[][] counts = new int[2][2]; // [group][true class]
+		for (FairnessPattern pattern : train.getPatterns()) {
+			int group = pattern.getA();
+			int label = pattern.getTargetClass().getClassLabelValue();
+			if (group < 0 || group > 1 || label < 0 || label > 1) {
+				throw new IllegalArgumentException("Fairness experiments require binary group and class labels");
+			}
+			counts[group][label]++;
+		}
+		if (train.getCnum() != 2 || counts[0][0] + counts[1][0] == 0 || counts[0][1] + counts[1][1] == 0) {
+			throw new IllegalArgumentException("G-mean requires both classes in the training fold");
+		}
+		boolean usesDp = mop == 2 || mop == 5;
+		boolean usesFpr = mop == 3 || mop == 6;
+		boolean usesPpv = mop == 4 || mop == 7;
+		if (usesFpr && (counts[0][0] == 0 || counts[1][0] == 0)) {
+			throw new IllegalArgumentException("FPR difference requires negative examples in both training groups");
+		}
+		if ((usesPpv || usesDp) && (counts[0][0] + counts[0][1] == 0 || counts[1][0] + counts[1][1] == 0)) {
+			throw new IllegalArgumentException("Both groups must occur in the training fold for this MOP");
+		}
+	}
+
+	static <S extends Solution<?>> List<S> archiveFront(Set<S> archive) {
+		List<S> feasible = archive.stream().filter(ConstraintHandling::isFeasible).collect(Collectors.toList());
+		if (feasible.isEmpty()) {
+			return Collections.emptyList();
+		}
+		// Take the local fronts from at most 100 nonempty partitions before the final ranking.
+		int chunkSize = 1 + (feasible.size() - 1) / 100;
+		List<S> candidates = new ArrayList<>();
+		for (int start = 0; start < feasible.size();) {
+			int end = start + Math.min(chunkSize, feasible.size() - start);
+			candidates.addAll(SolutionListUtils.getNonDominatedSolutions(feasible.subList(start, end)));
+			start = end;
+		}
+		return SolutionListUtils.getNonDominatedSolutions(candidates);
+	}
+
 	public static void fairnessMoFGBML(DataSet<FairnessPattern> train, DataSet<FairnessPattern> test) {
+		validateTraining(train, CommandLineArgs.mopIndex);
+		boolean computeId = CommandLineArgs.sensitiveIndex >= 0;
 		Random.getInstance().initRandom(CommandLineArgs.seed);
 		String sep = File.separator;
 
@@ -161,49 +237,8 @@ public class Fairness_Main {
 
 		Classifier<MichiganSolution_Basic<Rule_Basic>> classifier = new Classifier_basic<>(classification);
 
-		Problem<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> problem = null;
-
-		switch(CommandLineArgs.mopIndex) {
-		case 0:
-			problem = new PittsburghFGBML_Single<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,1,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 1:
-			problem = new MOP1_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,2,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 2:
-			problem = new MOP2_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,2,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 3:
-			problem = new MOP3_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,2,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 4:
-			problem = new MOP4_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,3,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 5:
-			problem = new MOP5_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,3,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 6:
-			problem = new MOP6_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,3,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 7:
-			problem = new MOP7_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,4,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 8:
-			problem = new MOP8_fairness<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,2,0,train,michiganSolutionBuilder,classifier);
-			break;
-
-		case 100:
-			problem = new MOP_ID<MichiganSolution_Basic<Rule_Basic>>(numberOfvariables_Pittsburgh,2,0,train,michiganSolutionBuilder,classifier);
-			break;
-		}
+		Problem<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> problem = createProblem(
+				CommandLineArgs.mopIndex, numberOfvariables_Pittsburgh, train, michiganSolutionBuilder, classifier);
 
 		/* Crossover: Hybrid-style GBML specific crossover operator. */
 		double crossoverProbability = 1.0;
@@ -247,43 +282,13 @@ public class Fairness_Main {
 		/* Non-dominated solutions in final generation */
 		List<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> nonDominatedSolutions = algorithm.getResult();
 
-		/* archive population */
-		Set<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> ARC = algorithm.getArchivePopulation();
-
-		List<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> ARCList = new ArrayList<>(ARC);
-
-		/*アーカイブから非劣解を抽出（分割なしversion）*/
-		//List<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> nonDominatedSolutionsARC = SolutionListUtils.getNonDominatedSolutions(ARCList);
-
-		/*アーカイブから非劣解を抽出（分割ありversion）*/
-		//サブリスト数（暫定で100に設定）
-		int numberOfSublists = 100;
-
-		//サブリストを格納するリスト
-		List<List<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>>> partitionedList = new ArrayList<>();
-
-		//分割に用いるパラメータの算出
-		int totalSize = ARCList.size();
-        int chunkSize = totalSize / numberOfSublists;
-        int remainder = totalSize % numberOfSublists;
-        int start = 0;
-
-        // 元のリストの要素をサブリストに分割
-        for (int i = 0; i < numberOfSublists; i++) {
-            int end = start + chunkSize + (i < remainder ? 1 : 0);
-            partitionedList.add(new ArrayList<>(ARCList.subList(start, end)));
-            start = end;
-        }
-
-        // partitionedList内の各サブリストにgetNonDominatedSolutionsを適用し，結果を統合
-        List<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> mergedList = partitionedList.stream()
-                .flatMap(list -> SolutionListUtils.getNonDominatedSolutions(list).stream())
-                .collect(Collectors.toList());
-
-        //統合後のリストから非劣解を抽出し，最終的な個体群とする
-        List<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> nonDominatedSolutionsARC = SolutionListUtils.getNonDominatedSolutions(mergedList);
+		List<PittsburghSolution_Basic<MichiganSolution_Basic<Rule_Basic>>> nonDominatedSolutionsARC =
+				archiveFront(algorithm.getArchivePopulation());
 
 		String outputRootDir = Consts.EXPERIMENT_ID_DIR;
+		Output.writeln(outputRootDir + sep + "Consts.txt",
+				"feasibleFrontSize=" + nonDominatedSolutions.size()
+				+ ", feasibleArchiveFrontSize=" + nonDominatedSolutionsARC.size(), true);
 		new PittsburghSolutionListOutputX(nonDominatedSolutionsARC)
         .setVarFileOutputContext(new DefaultFileOutputContext(outputRootDir + sep + String.format("VARARC-%d.csv", Consts.TERMINATE_EVALUATION), ","))
         .setFunFileOutputContext(new DefaultFileOutputContext(outputRootDir + sep + String.format("FUNARC-%d.csv", Consts.TERMINATE_EVALUATION), ","))
@@ -297,7 +302,7 @@ public class Fairness_Main {
 
 		//Results of final generation
 	    ArrayList<String> strs = new ArrayList<>();
-	    String str = "pop,Gmean_Dtra,Gmean_Dtst,FPR_Dtra,FPR_Dtst,PPV_Dtra,PPV_Dtst,ruleNum,RL,Cover,RW,DP_Dtra,DP_Dtst,ID_Dtra,ID_Dtst";
+	    String str = RESULTS_HEADER;
 	    strs.add(str);
 
 	    for(int i = 0; i < nonDominatedSolutions.size(); i++) {
@@ -326,8 +331,8 @@ public class Fairness_Main {
 			double ruleNum = function4.function(solution);
 			double DP_Dtra = function5.function(solution, train);
 			double DP_Dtst = function5.function(solution, test);
-			double ID_Dtra = function6.function(solution, train);
-			double ID_Dtst = function6.function(solution, test);
+			double ID_Dtra = computeId ? function6.function(solution, train) : Double.NaN;
+			double ID_Dtst = computeId ? function6.function(solution, test) : Double.NaN;
 
 			double Gmean_tra = 1-Gmean_Dtra;
 			double Gmean_tst = 1-Gmean_Dtst;
@@ -392,7 +397,7 @@ public class Fairness_Main {
 
 	    //Results of archive population
 	    ArrayList<String> strsARC = new ArrayList<>();
-	    String strARC = "pop,Gmean_Dtra,Gmean_Dtst,FPR_Dtra,FPR_Dtst,PPV_Dtra,PPV_Dtst,ruleNum,RL,Cover,RW,DP_Dtra,DP_Dtst,ID_Dtra,ID_Dtst";
+	    String strARC = RESULTS_HEADER;
 	    strsARC.add(strARC);
 
 	    for(int i = 0; i < nonDominatedSolutionsARC.size(); i++) {
@@ -421,8 +426,8 @@ public class Fairness_Main {
 			double ruleNumARC = function4ARC.function(solutionARC);
 			double DP_DtraARC = function5ARC.function(solutionARC, train);
 			double DP_DtstARC = function5ARC.function(solutionARC, test);
-			double ID_DtraARC = function6ARC.function(solutionARC, train);
-			double ID_DtstARC = function6ARC.function(solutionARC, test);
+			double ID_DtraARC = computeId ? function6ARC.function(solutionARC, train) : Double.NaN;
+			double ID_DtstARC = computeId ? function6ARC.function(solutionARC, test) : Double.NaN;
 
 			double Gmean_traARC = 1-Gmean_DtraARC;
 			double Gmean_tstARC = 1-Gmean_DtstARC;

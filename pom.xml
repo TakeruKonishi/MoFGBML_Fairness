@@ -2,7 +2,12 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>cilabo.MoFGBML</groupId>
   <artifactId>MoFGBML</artifactId>
-  <version>23.0.0-SNAPSHOT-Fairness-Individual</version>
+  <version>23.0.0-SNAPSHOT-Fairness</version>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <skipTests>true</skipTests>
+  </properties>
 
   <build>
     <sourceDirectory>src</sourceDirectory>
@@ -26,7 +31,7 @@
           <archive>
             <manifest>
               <mainClass>cilabo.labo.developing.fairness.Fairness_Main</mainClass>
-              <classpathPrefix>dependency/</classpathPrefix>>
+              <classpathPrefix>dependency/</classpathPrefix>
               <addClasspath>true</addClasspath>
               <addExtensions>true</addExtensions>
             </manifest>
@@ -66,7 +71,7 @@
       <artifactId>maven-surefire-plugin</artifactId>
       <version>3.2.5</version>
       <configuration>
-      <skipTests>true</skipTests>
+      <skipTests>${skipTests}</skipTests>
       </configuration>
       </plugin>
 

@@ -4,11 +4,14 @@ copy/
 python/
 doc/
 dataset/
+/datasetfolder/
 results/
 
 .DS_Store
 jMetal.log
 jMetal.log.1
 jMetal.*
+/hs_err_pid23404.log
+/replay_pid23404.log
 
 !target/*.jar
